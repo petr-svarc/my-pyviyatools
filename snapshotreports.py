@@ -59,21 +59,23 @@ clicommand=os.path.join(clidir,cliexe)
 
 
 # get input parameters
-parser = argparse.ArgumentParser(description="Export Viya Reports each to its own unique transfer package")
-parser.add_argument("-d","--directory", help="Directory to store report packages",required='True')
+parser = argparse.ArgumentParser(description="Export Viya Reports each to its own unique transfer package.")
+parser.add_argument("-d","--directory", help="Directory to store report packages.",required='True')
 parser.add_argument("-q","--quiet", help="Suppress the are you sure prompt.", action='store_true')
 parser.add_argument("-c","--changeddays", help="Reports changed in the how many days (defaults to 1 day)?",default='1')
 parser.add_argument("-m","--modifiedby", help="Last modified id equals?",default=None)
 parser.add_argument("-n","--name", help="Name contains?",default=None)
-parser.add_argument("-f","--folderpath", help="Folder Path starts with?",default="/")
-parser.add_argument("-t","--tranferremove", help="Remove transfer file after download?", action='store_true')
+parser.add_argument("-f","--folderpath", help="Folder Path starts with?",default=None)
+parser.add_argument("-t","--transferremove", help="Remove transfer file after download?", action='store_true')
 parser.add_argument("-i","--includeDependencies", help="Specifies if dependencies want to be included for each of the reports being exported.", action='store_true')
+parser.add_argument("-r","--nonincrement", help="Do not add an incremental number at the end of the downloaded JSON file.", action='store_true')
 
 args= parser.parse_args()
 basedir=args.directory
 quietmode=args.quiet
-autotranferremove=args.tranferremove
+autotransferremove=args.transferremove
 autoIncludeDep=args.includeDependencies
+nonincrement=args.nonincrement
 
 changeddays=args.changeddays
 modby=args.modifiedby
@@ -122,10 +124,6 @@ if areyousure.upper() =='Y':
 
 	# create directory if it doesn't exist
 	if not os.path.exists(path): os.makedirs(path)
-	else:
-		filelist=glob.glob(path+"/*.json")
-		for file in filelist:
-			os.remove(file)
 
 	# retrieve all reports in the system
 	reqtype='get'
@@ -152,20 +150,20 @@ if areyousure.upper() =='Y':
 
 				path_to_report=getpath("/reports/reports/"+id)
 
-				if path_to_report.startswith(folderpath):
+				if (   (folderpath is None and path_to_report is None) 
+    				or (    folderpath is not None and path_to_report is not None 
+                        and path_to_report.startswith(folderpath))
+				   ):
 
 					reports_exported=reports_exported+1
 
-					path_to_report=path_to_report.replace("/","_")
+					path_to_report = path + ("" if path_to_report is None else path_to_report)
 
 					package_name=str(uuid.uuid1())
 
-					json_name=get_valid_filename(path_to_report+resultdata['items'][i]["name"].replace(" ","")+'_'+str(i))
+					json_name=get_valid_filename(resultdata['items'][i]["name"].replace(" ","")+("" if nonincrement else "_"+str(i)))
 					
-					if autoIncludeDep:
-						command=clicommand+' transfer export -u /reports/reports/'+id+' --name "'+package_name+'" -d'
-					else:
-						command=clicommand+' transfer export -u /reports/reports/'+id+' --name "'+package_name+'"'
+					command=clicommand+' transfer export -u /reports/reports/'+id+' --name "'+package_name+('" -d' if autoIncludeDep else '"')
 
 					try:
 						print(command)
@@ -179,8 +177,9 @@ if areyousure.upper() =='Y':
 
 					package_id=package_info['items'][0]['id']
 
-					completefile=os.path.join(path,json_name+'.json')
-					command=clicommand+' transfer download --file '+completefile+' --id '+package_id
+					if not os.path.exists(path_to_report): os.makedirs(path_to_report)
+					completefile=os.path.join(path_to_report,json_name+'.json')
+					command=clicommand+' transfer download --file "'+completefile+'" --id '+package_id
 					
 					try:
 						print(command)
@@ -189,7 +188,7 @@ if areyousure.upper() =='Y':
 										
 					subprocess.call(command, shell=True)
 					#time.sleep(1)
-					if autotranferremove:
+					if autotransferremove:
 						print(clicommand+' transfer delete --id '+package_id+"\n")
 						remTransferObject = subprocess.Popen(clicommand+' transfer delete --id '+package_id, stdin=subprocess.PIPE, stdout=subprocess.PIPE, shell=True)
 						remTransferObjectOutput = remTransferObject.communicate(b'Y\n')

@@ -111,9 +111,9 @@ if areyousure.upper() =='Y':
 
 				providerID=resultdata['items'][i]["name"]
 				
-				print("The map provder: '"+providerID+"' will be exported to: "+basedir+providerID+".json")
+				print("The map provider: '"+providerID+"' will be exported to: "+basedir+providerID+".json")
 
-				command=clicommand+' reports map-providers export --map-provider-name '+providerID+' --output-location '+basedir+''
+				command=clicommand+' reports map-providers export --map-provider-name "'+providerID+'" --output-location "'+basedir+'"'
 				print(command)
 
 				subprocess.call(command, shell=True)
