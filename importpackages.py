@@ -20,22 +20,20 @@
 #
 # change log
 # renamed to importpackages.py to be more descriptive of actual usage
+# DEC202023 added the ability to use a mapping file
+# APR2024 remove hardcoding of /tmp
+# SEP2025 add support for .egp and .spk files
 #
 # Import Python modules
-import argparse, sys, subprocess, os, json
-from sharedfunctions import callrestapi, getapplicationproperties
+import argparse, sys, subprocess, os, json, tempfile
+from sharedfunctions import callrestapi, getapplicationproperties,getclicommand
 
-# get cli location from properties
-propertylist=getapplicationproperties()
 
-clidir=propertylist["sascli.location"]
-cliexe=propertylist["sascli.executable"]
-
-clicommand=os.path.join(clidir,cliexe)
 
 # get input parameters
 parser = argparse.ArgumentParser(description="Import JSON files from directory. All json files in directory will be imported.")
 parser.add_argument("-d","--directory", help="Directory that contains JSON files to import",required='True')
+parser.add_argument("-m","--mapping", help="A mapping file to use with the import.",default=None)
 parser.add_argument("-ea","--excludeauthorization", help="Exclude the import of authorization rules.", action='store_true')
 parser.add_argument("-q","--quiet", help="Suppress the are you sure prompt.", action='store_true')
 
@@ -43,10 +41,21 @@ args= parser.parse_args()
 basedir=args.directory
 quietmode=args.quiet
 noauth=args.excludeauthorization
+mapping=args.mapping
 
 # get python version
 version=int(str(sys.version_info[0]))
 
+tempfilepath=tempfile.gettempdir()
+#build tempfile names
+tmppackageidfile=os.path.join(tempfilepath,"packageid.json")
+tmpmappingfile=os.path.join(tempfilepath,"mapping_json.json")
+
+if mapping: mapping_file=mapping
+else: mapping_file=tmpmappingfile
+
+# get cli location from properties, check that cli is there if not ERROR and stop
+clicommand=getclicommand()
 
 # if the quiet mode flag is not passed then prompt to continue
 if not quietmode:
@@ -66,25 +75,53 @@ if areyousure.upper() =='Y':
 		# loop files in the directory
 		for filename in os.listdir( basedir ):
 
-			# only process json files
-			if filename.lower().endswith('.json'):
+			# only process json, egp or spk files
+			if filename.lower().endswith(('.json', '.spk', '.egp')):
 
 				#upload the json package
-				command=clicommand+' --output fulljson transfer upload --file "'+os.path.join(basedir,filename)+'" > /tmp/packageid.json'
+				command=clicommand+' --output fulljson transfer upload --file "'+os.path.join(basedir,filename)+'" > '+tmppackageidfile
 				print(command)
 				subprocess.call(command, shell=True)
 
+				# create or use mapping file if we need to
+
+				# no mapping required
+				if not mapping and not noauth:
+					mapping_options=""
 				# create mapping file to exclude authorization
-				if noauth:
+				elif not mapping and noauth:
+					
+					#create no authorization mapping file 
+					mappingdict={"version": 1,"options": {"promoteAuthorization":False}}
+					json_object = json.dumps(mappingdict, indent=4)
+					with open (mapping_file,'w') as outfile:
+						outfile.write(json_object)				
+					mapping_options=" --mapping "+tmpmappingfile
+
+				# need to merge mapping file and noauth	
+				elif noauth and mapping:
 
 					mappingdict={"version": 1,"options": {"promoteAuthorization":False}}
 					json_object = json.dumps(mappingdict, indent=4)
+					with open(mapping) as map_file:
+						map_dict = json.load(map_file)
+					
+					#newmap={**mappingdict,**map_dict} #only in python3
+					newmap=map_dict.copy()
+					newmap.update(mappingdict)
+					print(newmap)
 
-					with open ("/tmp/_mapping_json.json",'w') as outfile:
-						outfile.write(json_object)
-
+					json_map = json.dumps(newmap, indent=4)					
+					with open (mapping_file,'w') as outfile:
+						outfile.write(json_map)
+					mapping_options=" --mapping "+tmpmappingfile
+				
+				elif mapping and not noauth:
+					mapping_options=" --mapping "+mapping
+				
+							
 				#print the json from the upload
-				with open('/tmp/packageid.json') as json_file:
+				with open(tmppackageidfile) as json_file:
 					package_data = json.load(json_file)
 
 				print(json.dumps(package_data,indent=2))
@@ -92,18 +129,15 @@ if areyousure.upper() =='Y':
 				# get the packageid and import the package
 				packageid=package_data["id"]
 
-				if noauth:
-				    command=clicommand+' --output text -q transfer import --id '+packageid+' --mapping /tmp/_mapping_json.json'
-				else:
-				    command=clicommand+' --output text -q transfer import --id '+packageid
-
+				command=clicommand+' --output text -q transfer import --id '+packageid+' '+mapping_options
 				print(command)
 
 				subprocess.call(command, shell=True)
 				print("NOTE: Viya content imported from json files in "+basedir)
 
-				if noauth:
-					os.remove("/tmp/_mapping_json.json")
+				if noauth:	os.remove(tmpmappingfile)
+					
+				os.remove(tmppackageidfile)
 
 	else: print("ERROR: Directory does not exist")
 else:

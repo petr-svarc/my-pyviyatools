@@ -25,13 +25,14 @@
 from __future__ import print_function
 
 import argparse
-from sharedfunctions import callrestapi,printresult
+from sharedfunctions import callrestapi,printresult,file_accessible
 import json
 import os
 import sys
 import datetime
 
 from jobmodule import jobmodule
+import tempfile
 
 #Used in place of printresults in scenarios where results are not itemized, making printresults unusuable
 def specializedPrint(jsonData, outputStyle, cols):
@@ -92,12 +93,15 @@ parser.add_argument("-v", "--verbose", help="Add Output Verbosity", action="stor
 parser.add_argument("-s", "--silent", help="Limit Output to Results Only", action="store_true")
 #Output directory for instances where a file is outputted
 parser.add_argument('-d',"--output-directory", dest="directory", help="Output Directory for Generated Files", metavar="directory")
+#Program parameter to allow user to specify external SAS Program for the computationTests
+parser.add_argument("-p","--program", dest="program", help="Full Path to an External Program for Computation Tests")
 
 args = parser.parse_args()
 output_style=args.output
 generateFile=args.generateTestJson
 verbose = args.verbose
 outputDirectory = args.directory
+externalComputePgm = args.program
 
 testPreferences = None
 defaultNumTests = 8
@@ -116,13 +120,22 @@ if(args.customTests is not None):
 
     #Convert count to int
     numTests = int(customPreferences['count'])
+    numTestsinJSON=int(len(list(customPreferences['tests'])))
+
     #Assure that the number of tests is equal to the actual number of tests
-    assert(numTests == len(list(customPreferences['tests'])))
+    if numTests != numTestsinJSON:
+        print("ERROR: count field in JSON custom test is "+str(numTests)+" and based on the number of tests in the file it should be "+str(numTestsinJSON))
+        exit()
 
     #Assure the number of tests is default amount
     for i in range(0, numTests):
         #Assure each test has an id, counting up from 0 to numTests-1
-        assert(int(customPreferences['tests'][i]['id']) == i)
+        #assert(int(customPreferences['tests'][i]['id']) == i)
+        testnum=int(customPreferences['tests'][i]['id'])
+        if  testnum != i:
+            print("ERROR: in the Custom test file. Test number "+str(i)+" has id number "+str(testnum))
+            exit()
+
         #Convert ids to int
         customPreferences['tests'][i]['id'] = int(customPreferences['tests'][i]['id'])
         #Assure each test contains the active parameter, either True or False
@@ -196,6 +209,30 @@ failingTests = []
 
 testStartTime = datetime.datetime.now()
 
+#If computationTests are requested, check if external program was specified
+#Valiate and use external program (if supplied):
+if(len(computationTests) == 1):
+    #Check to see if external program was supplied:
+    if externalComputePgm is not None:
+
+        #Check that external program is available and can be read
+        check=file_accessible(externalComputePgm,'r')
+
+        if check==False:
+            oaval=None
+            print("ERROR: Cannot Read Specififed File At: ", externalComputePgm)
+            sys.exit()
+
+        #Open and read the file
+        with open(externalComputePgm) as file:
+            computeCode = file.read()
+            # close the file
+            file.close()
+    else:
+        #If external compute program was not supplied, use default compute code
+        #Default code uses proc print and proc cas:
+        computeCode='proc print data=sashelp.class; run; cas casauto; proc cas; table.fetch table={name="zipcode.sashdat", caslib="AppData"}; run; quit; cas casauto terminate;',
+
 #Run Data Collection Tests
 for test in dataCollectionTests:
     print("Data Collection Test Started: " + test['name'])
@@ -256,12 +293,22 @@ if(len(computationTests) == 1):
         failingTests.append(test)
     else:
         contextId = computeContext_result_json['items'][0]['id']
-
         verbosePrint("Compute Context Found with id: " + contextId, verbose)
+        
         #Create a compute session for the test code:
         createSessionReq="/compute/contexts/" + contextId + "/sessions"
-        newSession = callrestapi(createSessionReq, "post")
+        # Write input data
+        input_data = {
+            "description": "Test input for compute context.",
+            "attributes": {
+            "serverLaunchTimeout": 120
+            }
+        }
+        verbosePrint("Trying to start a compute session ", verbose)
+        newSession = callrestapi(createSessionReq, "post", data=input_data)
+        
         sessionId = newSession['id']
+        sessionState = newSession['state']
 
         verbosePrint("Compute Session Created with id: " + sessionId, verbose)
 
@@ -272,10 +319,10 @@ if(len(computationTests) == 1):
 
             #Execute SAS code using our compute session:
             executeCodeReq="/compute/sessions/" + sessionId + "/jobs"
-            #Our code uses proc print and proc cas:
+
             run_code_json = {
                 "name":"Test SAS Code Request",
-                "code":'proc print data=sashelp.class; run; cas casauto; proc cas; table.fetch table={name="zipcode.sashdat", caslib="AppData"}; run; quit; cas casauto terminate;',
+                "code":computeCode,
             }
             executeCode = callrestapi(executeCodeReq, "post", data=run_code_json)
 
@@ -476,7 +523,8 @@ if(output_style == "report" or output_style == "report-full"):
         verbosePrint("NOTE: Report created at " + htmlFileName, verbose)
 
     except:
-        print("ERROR: Problem creating report")
+        htmlFile=None
+        print("ERROR: Problem creating report at " + htmlFileName)
     finally:
         #Save html file
         if htmlFile is not None:

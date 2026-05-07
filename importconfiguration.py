@@ -20,16 +20,11 @@
 #
 #
 # Import Python modules
-import argparse, sys, subprocess, os, json
-from sharedfunctions import callrestapi, getapplicationproperties
+import argparse, sys, os, json
+from sharedfunctions import callrestapi, getapplicationproperties,getclicommand,updateconfigurationproperty
 
-# get cli location from properties
-propertylist=getapplicationproperties()
-
-clidir=propertylist["sascli.location"]
-cliexe=propertylist["sascli.executable"]
-
-clicommand=os.path.join(clidir,cliexe)
+# get cli location from properties, check that cli is there if not ERROR and stop
+clicommand=getclicommand()
 
 # get input parameters
 parser = argparse.ArgumentParser(description="Import JSON files that update Viya configuration. All json files in directory will be imported.")
@@ -63,9 +58,8 @@ if areyousure.upper() =='Y':
             # only process json files
             if filename.lower().endswith('.json'):
                 command=clicommand+'  configuration configurations update --file '+os.path.join(basedir,filename)
-                print(command)
-                subprocess.call(command, shell=True)
 
+                updateconfigurationproperty(command)
                 print("NOTE: Configuration import attempted from json file "+filename+" in  directory "+basedir  )
 
     else: print("ERROR: Directory does not exist")

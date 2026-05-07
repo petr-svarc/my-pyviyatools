@@ -40,6 +40,9 @@
 #  08Sep2022 Catch Unicode error in get_valid_filename and remove string function if it happens
 #  12OCT2022 Build date filter function
 #  14OCT2022 Added getobjectdetails and updated the array returned by getfolderid
+#  25MAR2025 Modified csvresults to fix mismatch between 'count' and actual returned items.
+#  18JUL2025 if the clilocation path contains a tilde expand it
+#  02APR2026 Modified connection tests to account for removal of SASDrive
 #
 # Copyright © 2018, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
 #
@@ -67,7 +70,10 @@ import os
 import collections
 import inspect
 import re
+import platform
+import subprocess
 from datetime import datetime as dt, timedelta as td
+from requests.exceptions import SSLError, RequestException
 
 pp = pprint.PrettyPrinter(indent=4)
 
@@ -99,6 +105,7 @@ def validaterestapi(baseurl, reqval, reqtype, data={}):
 #   20Feb2022 Support patch
 #   28Feb2022 Added functionality to optionally pass in etags, and to request they be returned, for API endpoints that use them
 #   15DEC2022 Added noprint, can be used to suppress the printing of the error messages when stoponerror is disabled, defaults to print for compatibility
+
 
 def callrestapi(reqval, reqtype, acceptType='application/json', contentType='application/json',data={},header={},stoponerror=1,returnEtag=False,etagIn='',noprint=0):
 
@@ -136,24 +143,36 @@ def callrestapi(reqval, reqtype, acceptType='application/json', contentType='app
 
     # call the rest api using the parameters passed in and the requests python library
 
+    # read an environment variable PYVIYAINSECURE default to False even if variable does not exist
+    pyviya_insecure=os.getenv('PYVIYA_INSECURE', 'False').lower() in ('true', '1', 't') 
+
+    if pyviya_insecure:
+        requests.packages.urllib3.disable_warnings(requests.packages.urllib3.exceptions.InsecureRequestWarning)
+        verify_ssl=False
+    else:
+        verify_ssl=True
+
     if reqtype=="get":
-        ret = requests.get(baseurl+reqval,headers=head,data=json_data)
+        ret = requests.get(baseurl+reqval,headers=head,data=json_data,verify=verify_ssl)
     elif reqtype=="post":
-        ret = requests.post(baseurl+reqval,headers=head,data=json_data)
+        ret = requests.post(baseurl+reqval,headers=head,data=json_data,verify=verify_ssl)       
     elif reqtype=="delete":
-        ret = requests.delete(baseurl+reqval,headers=head,data=json_data)
+        ret = requests.delete(baseurl+reqval,headers=head,data=json_data,verify=verify_ssl)
     elif reqtype=="put":
-        ret = requests.put(baseurl+reqval,headers=head,data=json_data)
+        ret = requests.put(baseurl+reqval,headers=head,data=json_data,verify=verify_ssl)
     elif reqtype=="patch":
-        ret = requests.patch(baseurl+reqval,headers=head,data=json_data)
+        ret = requests.patch(baseurl+reqval,headers=head,data=json_data,verify=verify_ssl)
+    elif reqtype=="head":
+        ret = requests.head(baseurl+reqval,headers=head,data=json_data,verify=verify_ssl)
     else:
         result=None
         print("NOTE: Invalid method")
-        sys.exit()
+        sys.exit()  
 
 
     # response error if status code between these numbers
-    if (400 <= ret.status_code <=599):
+    # for head request, tolerate this 4xx+ responses
+    if (400 <= ret.status_code <=599) and reqtype!="head":
 
        if not noprint: print("http response code: "+ str(ret.status_code))
        if not noprint: print("ret.text: "+ret.text)
@@ -161,6 +180,9 @@ def callrestapi(reqval, reqtype, acceptType='application/json', contentType='app
        if stoponerror: sys.exit()
 
     # return the result
+    elif reqtype=="head":
+        # If doing a HEAD request, return the headers as the result.
+        result=ret.headers
     else:
          # is it json
          try:
@@ -179,8 +201,13 @@ def callrestapi(reqval, reqtype, acceptType='application/json', contentType='app
         etagOut=ret.headers['etag']
 
     # ONLY if the caller specifically asked for an etag to be returned, return one
-    if returnEtag:
+    # If using the HEAD method, return the status code as a separate result.
+    if returnEtag and reqtype!="head":
         return result,etagOut;
+    elif returnEtag and reqtype=="head":
+        return result,etagOut,ret.status_code;
+    elif reqtype=="head":
+        return result,ret.status_code;
     else:
         # Otherwise, return only the result as normal.
         # This avoids breaking anything that does not expect an etag to be returned
@@ -315,7 +342,31 @@ def getauthtoken(baseurl):
         head.update({"Authorization" : oaval})
 
         # test a connection to rest api if it fails try using the refresh token to re-authenticate
-        r = requests.get(baseurl,headers=head)
+        # this code runs on each rest call so we trap errors here
+
+        # read environment variable PYVIYAINSECURE to determine if we should verify ssl certificates or not
+        pyviya_insecure=os.getenv('PYVIYA_INSECURE', 'False').lower() in ('true', '1', 't')
+        if pyviya_insecure:
+            requests.packages.urllib3.disable_warnings(requests.packages.urllib3.exceptions.InsecureRequestWarning)
+            verify_ssl=False
+        else:
+            verify_ssl=True
+
+
+        try:
+            r = requests.get(baseurl + "/identities/users/@currentUser", headers=head, timeout=10,verify=verify_ssl)
+        except (SSLError, OSError) as e:
+            print("ERROR: SSL or CA Bundle Error occurred.")
+            print(f"Error details: {e}")
+            print(f"REQUESTS_CA_BUNDLE file path is: {os.getenv('REQUESTS_CA_BUNDLE')}")
+            print("Tip: Check if the path is correct.")
+            sys.exit(1)
+
+        except RequestException as e:
+            print("General Request Error occurred!")
+            print(f"Error details: {e}")
+            sys.exit(1)
+
 
         if (400 <= r.status_code <=599):
 
@@ -338,7 +389,7 @@ def getauthtoken(baseurl):
              refresh_data["grant_type"] =  "refresh_token"
              refresh_data["refresh_token"] = refreshToken
 
-             response = requests.request("POST", url=baseurl+"/SASLogon/oauth/token", data=refresh_data, headers=refresh_headers,auth=(client_id, client_secret))
+             response = requests.request("POST", url=baseurl+"/SASLogon/oauth/token", data=refresh_data, headers=refresh_headers,auth=(client_id, client_secret),verify_ssl=False)
 
              if (400 <= response.status_code <=599):
 
@@ -389,7 +440,16 @@ def getauthtoken(baseurl):
         # test a connection to rest api again if it fails exit
         # tell user to re-authenticate with the sas-viya CLI
 
-        r = requests.get(baseurl,headers=head)
+        # read environment variable PYVIYAINSECURE to determine if we should verify ssl certificates or not
+        pyviya_insecure=os.getenv('PYVIYA_INSECURE', 'False').lower() in ('true', '1', 't')
+        if pyviya_insecure:
+            requests.packages.urllib3.disable_warnings(requests.packages.urllib3.exceptions.InsecureRequestWarning)
+            verify_ssl=False
+        else:
+            verify_ssl=True     
+
+        r = requests.get(baseurl + "/identities/users/@currentUser", headers=head, verify=verify_ssl)
+        
         if (400 <= r.status_code <=599):
 
             oaval=None
@@ -478,15 +538,13 @@ def simpleresults(resultdata):
 #   19dece2018 print  csv in column orderwith only common columns
 
 def csvresults(resultdata,columns=[],header=1):
-
-
+    
     if 'items' in resultdata:
 
-        total_items=resultdata['count']
-
         returned_items=len(resultdata['items'])
+        total_items=resultdata.get('count',0)
 
-        if total_items == 0: print("Note: No items returned.")
+        if returned_items==0: print("Note: No items returned.")
 
         for i in range(0,returned_items):
 
@@ -881,3 +939,68 @@ def createdatefilter(days=0,datevar='creationTimeStamp',olderoryounger='older'):
        datefilter="ge("+datevar+","+subset_date+")"
 
     return datefilter
+
+def getclicommand():
+
+    propertylist=getapplicationproperties()
+    clidir=propertylist["sascli.location"]
+
+    # read an environment variable PYVIYAINSECURE default to False even if variable does not exist
+    pyviya_insecure=os.getenv('PYVIYA_INSECURE', 'False').lower() in ('true', '1', 't')
+    
+    # if the path contains a tilde expand it
+    # this is useful for the user home directory
+    if '~' in clidir:
+        clidir = os.path.expanduser(clidir)
+
+    cliexe=propertylist["sascli.executable"]
+    clicommand=os.path.join(clidir,cliexe)
+
+    # for windows add the .exe before checking the file
+    if platform.system() == 'Windows':
+         if  clicommand.endswith('.exe'):
+             filetocheck=clicommand
+         else: filetocheck=clicommand+'.exe'
+    else: filetocheck=clicommand
+
+    if not file_accessible(filetocheck,'r'):
+        print("ERROR: cannot find CLI at "+clicommand+" check and update values in application.properties.")
+        clicommand=None
+        sys.exit()
+    
+    # if pviya_insecure is true, add the --insecure flag to the command
+    if pyviya_insecure:
+        clicommand=clicommand+" --insecure"
+   
+    return clicommand
+
+# getconfigurationproperty
+# Functionality moved from standalone getconfigurationproperties.py and moved to a shared function
+# Change history
+#   18Nov2025 - Initial deployment
+
+def getconfigurationproperty(configurationdef):
+
+    # built the request parameters
+    reqval="/configuration/configurations?definitionName="+configurationdef
+    reqtype='get'
+
+    result=callrestapi(reqval,'get')
+
+    #if result==None:
+    #    print("Note: configuration '"+configurationdef+"' was NOT found.")
+    #else:
+    #    print("Note: configuration '"+configurationdef+"' was found.")
+
+    return result
+
+# updateconfigurationproperty
+# Functionality moved from standalone importconfiguration.py and moved to a shared function
+# Change history
+#   18Nov2025 - Initial deployment
+
+def updateconfigurationproperty(command):
+
+    print(command)
+    subprocess.call(command, shell=True)
+

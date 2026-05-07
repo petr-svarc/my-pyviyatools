@@ -20,7 +20,7 @@
 #
 # 27JAN2019 Comments added
 # 12SEP2019 Added the ability to specifiy a folder as an alternative to a URI
-#
+# 15SEP2023 BUG need to quote modified by
 #
 # Copyright © 2018, SAS Institute Inc., Cary, NC, USA.  All Rights Reserved.
 #
@@ -87,7 +87,7 @@ filtercond=[]
 filtercond.append(datefilter)
 
 if nameval!=None: filtercond.append('contains($primary,name,"'+nameval+'")')
-if modby!=None: filtercond.append("eq(modifiedBy,"+modby+")")
+if modby!=None: filtercond.append("eq(modifiedBy,'"+modby+"')")
 
 # set the request type
 reqtype='get'
@@ -103,9 +103,9 @@ if puri!=None:
 elif pfolder!=None:
 
    folderid=getfolderid(pfolder)[0]     
-   # add the start and end and comma delimit the filter
    completefilter = 'and('+delimiter.join(filtercond)+')'
-   reqval="/folders/folders/"+folderid+"/members?filter="+completefilter+"&sortBy="+sortby+":"+sortorder+"&limit=10000"
+   reqval="/folders/folders/"+folderid+"/members?&sortBy="+sortby+":"+sortorder+"&limit=10000"
+   #if debug: print(reqval)
    
    files_in_folder=callrestapi(reqval,reqtype)
       
@@ -129,7 +129,7 @@ elif pfolder!=None:
    
    filtercond.append("in(id,"+inclause+")")
    completefilter = 'and('+delimiter.join(filtercond)+')'
-   reqval="/files/files?filter="+completefilter+"&sortBy="+sortby+":"+sortorder+"g&limit=10000"
+   reqval="/files/files?filter="+completefilter+"&sortBy="+sortby+":"+sortorder+"&limit=10000"
    
    
 else:
@@ -146,7 +146,7 @@ else:
 # print result
 
 if files_result_json == None:
-   print("No files returned by query")
+   print("WARNING: No files returned by query.")
 else:
    printresult(files_result_json,output_style,cols)
  

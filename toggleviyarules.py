@@ -55,15 +55,7 @@ import csv
 import os
 import subprocess
 import sys
-from sharedfunctions import callrestapi, getfolderid, file_accessible, printresult, getapplicationproperties
-
-## Get cli location from properties
-propertylist=getapplicationproperties()
-
-clidir=propertylist["sascli.location"]
-cliexe=propertylist["sascli.executable"]
-clicommand=os.path.join(clidir,cliexe)
-
+from sharedfunctions import callrestapi, getfolderid, file_accessible, printresult, getapplicationproperties,getclicommand
 
 ## Setup command-line arguements
 parser = argparse.ArgumentParser(description="Enables or Disables Viya rules in bulk.")
@@ -72,6 +64,9 @@ parser.add_argument("-o","--operator", help="Option to enable, disable or replac
 parser.add_argument("--skipfirstrow", help="Skip first row/header of the input csv file", action='store_true')
 parser.add_argument("-p","--princ", help="Requires operator option \'replace\'. Sets the principal (account/group) name to be used for the replacement copies of the rules being applied.")
 parser.add_argument("-ptype","--princtype", help="Requires operator option \'replace\'. Sets the principal TYPE to be used for the replacement copies of the rules being created and applied.", choices=['group','user','guest','authenticated-users','everyone'])
+
+# get cli location from properties, check that cli is there if not ERROR and stop
+clicommand=getclicommand()
 
 
 args = parser.parse_args()
@@ -150,6 +145,8 @@ input.close()
 
 #### Optional sub-section for the 'replace' operator's functions
 if replaceop == 'replace': 
+    
+
 
     ## Validates arguments being parsed in
     if args.princtype is None:
@@ -164,6 +161,9 @@ if replaceop == 'replace':
         principaltype="--"+str(args.princtype)
         replaceprinc=args.princ
 
+    ## Formats variables with quotes, required for delta checking in applyviyarules.py
+    replaceprinc=f'"{replaceprinc}"'
+    principaltype=f'"{principaltype}"'
 
     ## Reads in the tmptxt.txt file created in earlier section, and formats the output into single rows
     with open('tmptxt.txt') as rulesin, open ('tmptxt2.txt', 'w') as rulesout:
@@ -202,8 +202,12 @@ if replaceop == 'replace':
             condition=f'"{row[0]}"'
             objecturi=f'"{row[1]}"'
             permissions=f'"{row[2]}"'
+            if condition == "\"\"":
+                grant_type = '"grant"'
+            else:
+                grant_type = '"conditional grant"'
             with open ('replacementrules.csv', 'a') as newcsv:
-                rule=objecturi+','+principaltype+','+replaceprinc+',grant,'+permissions+',True,'+condition+'\n'
+                rule=objecturi+','+principaltype+','+replaceprinc+','+grant_type+','+permissions+',"True",'+condition+'\n'
                 newcsv.write(rule)
             input.close()
 

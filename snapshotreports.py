@@ -43,20 +43,11 @@
 import re
 import argparse, sys, subprocess, uuid, time, os, glob
 from datetime import datetime as dt, timedelta as td
-from sharedfunctions import getfolderid, callrestapi, getpath, getapplicationproperties, get_valid_filename, createdatefilter
+from sharedfunctions import getfolderid, callrestapi, getpath, getapplicationproperties, get_valid_filename, createdatefilter, getclicommand
 
 
 # get python version
 version=int(str(sys.version_info[0]))
-
-# get cli location from properties
-propertylist=getapplicationproperties()
-
-clidir=propertylist["sascli.location"]
-cliexe=propertylist["sascli.executable"]
-
-clicommand=os.path.join(clidir,cliexe)
-
 
 # get input parameters
 parser = argparse.ArgumentParser(description="Export Viya Reports each to its own unique transfer package.")
@@ -69,6 +60,7 @@ parser.add_argument("-f","--folderpath", help="Folder Path starts with?",default
 parser.add_argument("-t","--transferremove", help="Remove transfer file after download?", action='store_true')
 parser.add_argument("-i","--includeDependencies", help="Specifies if dependencies want to be included for each of the reports being exported.", action='store_true')
 parser.add_argument("-r","--nonincrement", help="Do not add an incremental number at the end of the downloaded JSON file.", action='store_true')
+parser.add_argument("-l","--limit", type=int,help="Specify the number of records to pull. Default is 1000.",default=1000)
 
 args= parser.parse_args()
 basedir=args.directory
@@ -76,11 +68,16 @@ quietmode=args.quiet
 autotransferremove=args.transferremove
 autoIncludeDep=args.includeDependencies
 nonincrement=args.nonincrement
+limit=args.limit
 
 changeddays=args.changeddays
 modby=args.modifiedby
 nameval=args.name
 folderpath=args.folderpath
+
+
+# get cli location from properties, check that cli is there if not ERROR and stop
+clicommand=getclicommand()
 
 # calculate time period for files
 # now=dt.today()-td(days=int(changeddays))
@@ -96,7 +93,7 @@ filtercond=[]
 filtercond.append(datefilter)
 
 if nameval!=None: filtercond.append('contains($primary,name,"'+nameval+'")')
-if modby!=None: filtercond.append("eq(modifiedBy,"+modby+")")
+if modby!=None: filtercond.append("eq(modifiedBy,'"+modby+"')")
 
 # add the start and end and comma delimit the filter
 delimiter = ','
@@ -127,7 +124,7 @@ if areyousure.upper() =='Y':
 
 	# retrieve all reports in the system
 	reqtype='get'
-	reqval='/reports/reports?filter='+completefilter+'&limit=10000'
+	reqval='/reports/reports?filter='+completefilter+'&limit='+str(limit)
 
 	resultdata=callrestapi(reqval,reqtype)
 
@@ -155,8 +152,6 @@ if areyousure.upper() =='Y':
                         and path_to_report.startswith(folderpath))
 				   ):
 
-					reports_exported=reports_exported+1
-
 					path_to_report = path + ("" if path_to_report is None else path_to_report)
 
 					package_name=str(uuid.uuid1())
@@ -170,8 +165,14 @@ if areyousure.upper() =='Y':
 					except UnicodeEncodeError:
 						print(command.encode('ascii','replace'))
 					
-					subprocess.call(command, shell=True)
+					rc=subprocess.call(command, shell=True)
 
+					# if the export command fails then skip to the next item
+					if rc != 0:
+						print("ERROR: There was a problem exporting content '"+ resultdata['items'][i]["name"] + "', command returned code "+str(rc))
+						continue
+					
+					reports_exported=reports_exported+1
 					reqval='/transfer/packages?filter=eq(name,"'+package_name+'")'
 					package_info=callrestapi(reqval,reqtype)
 

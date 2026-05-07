@@ -75,6 +75,24 @@ getruleid.py -u /SASVisualAnalytics/** -p "authenticatedUsers"
 ./getconfigurationproperties.py -c sas.identities.providers.ldap.user -o simple
 ```
 
+**importconfiguration.py**
+
+```bash
+# Import configuration properties found in /tmp/configs
+./importconfiguration.py -d /tmp/configs
+```
+
+**setconfigurationproperties.py**
+
+```bash
+# Set a configuration property
+./setconfigurationproperties.py --file /tmp/configs/ldap_user.json
+
+# Dry-run for setting a configuration property
+./setconfigurationproperties.py --file /tmp/configs/ldap_user.json --dryrun
+```
+
+
 **createdomain.py and updatedomain.py**
 
 ```bash
@@ -354,4 +372,10 @@ For example:
 ```bash
 ./setcomputecontextattributes.py -n "Data Mining compute context" -a runAsUser -v sastest1
 ./setcomputecontextattributes.py -n "Data Mining compute context" -r runAsUser
+```
+
+**setupcopilotcredentials.py**
+```bash
+./setupcopilotcredentials.py --client-id xxxxxxxxxx --client-secret xxxxxxxxxxxxxxxxx
+./setupcopilotcredentials.py --input-file /tmp/credentials.txt --force
 ```

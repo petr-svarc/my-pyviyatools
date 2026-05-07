@@ -39,22 +39,16 @@ import os
 import json
 import subprocess
 import sys
-from sharedfunctions import callrestapi, getfolderid, file_accessible, printresult,getapplicationproperties
-
-# get cli location from properties
-propertylist=getapplicationproperties()
-
-clidir=propertylist["sascli.location"]
-cliexe=propertylist["sascli.executable"]
-
-clicommand=os.path.join(clidir,cliexe)
-
+from sharedfunctions import callrestapi, getfolderid, file_accessible, printresult,getapplicationproperties, getclicommand
 
 # setup command-line arguements
 parser = argparse.ArgumentParser(description="Apply bulk auths from a CSV file to folders and contents")
 parser.add_argument("-f","--file", help="Full path to CSV file. Format of csv: 'folderpath,principaltype,principalid,grant_or_prohibit,perms_on_folder,perms_on_contents",required='True')
 args = parser.parse_args()
 file=args.file
+
+# get cli location from properties, check that cli is there if not ERROR and stop
+clicommand=getclicommand()
 
 reqtype="post"
 
@@ -71,8 +65,13 @@ if check:
             principaltype=row[1]
             principalname=row[2]
             accesssetting=row[3]
-            folderpermissions=row[4]
+            folderpermissions=row[4].lower()
             conveyedpermissions=row[5]
+            # checks if the ObjectURI will need /** appended to it
+            if folderpermissions == "read" and len(conveyedpermissions) == 0:
+              wildcard="/**"
+            else:
+              wildcard=""
 
 #            print("Creating auth rules for "+folderpath)
 
@@ -82,7 +81,7 @@ if check:
 
 # Construct JSON objects from auth rules defined in CSV. Two JSON objects are created for each row of CSV; one for perms on the folder object, one for conveyed perms on the object's contents.
             value_dict_object={"description":"Created by applyfolderauthorizations.py",
-                        "objectUri":reqval,
+                        "objectUri":reqval+wildcard,
                         "permissions":folderpermissions.split(','),
                         "principalType":principaltype,
                         "principal":principalname,

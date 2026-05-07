@@ -1,0 +1,8 @@
+configobj
+filedate
+numpy
+pandas
+requests
+swat
+urllib3
+deepdiff
