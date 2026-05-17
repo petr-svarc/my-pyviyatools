@@ -29,13 +29,15 @@ from sharedfunctions import printresult, callrestapi
 parser = argparse.ArgumentParser(description="Display POSIX attributes for group or all groups of no groups specified")
 
 parser.add_argument("-g","--group", help="Enter the group id",default='all')
-parser.add_argument("-l","--local", action='store_true', help="Display local (custom) groups as well")
+parser.add_argument("-c","--custom", action='store_true', help="Display local (custom) groups as well")
+parser.add_argument("-l","--limit", type=int,help="Specify the number of records to pull. Default is 1000.",default=1000)
 parser.add_argument("-d","--debug", action='store_true', help="Debug")
 parser.add_argument("-o","--output", help="Output Style", choices=['csv','json','simple','simplejson'],default='simplejson')
 
 args = parser.parse_args()
 group=args.group
-local=args.local
+local=args.custom
+limit=args.limit
 debug=args.debug
 output_style=args.output
 
@@ -45,10 +47,10 @@ if group=='all':
    reqtype='get'
    if local:
       # get all groups even the custom ones
-      reqval='/identities/groups/?limit=10000'
+      reqval='/identities/groups/?limit='+str(limit)
    else:
       # get all groups that are not custom
-      reqval='/identities/groups/?filter=ne(providerId,"local")&limit=10000'
+      reqval='/identities/groups/?filter=ne(providerId,"local")&limit='+str(limit)
 
    if debug: print(reqval)
 
